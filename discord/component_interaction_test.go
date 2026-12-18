@@ -15,6 +15,7 @@ func TestComponentInteractionRoundTrip(t *testing.T) {
 		&RoleSelectInteraction{CustomID: "role", Values: []RoleID{2}},
 		&UserSelectInteraction{CustomID: "user", Values: []UserID{3}},
 		&MentionableSelectInteraction{CustomID: "mentionable", Values: []Snowflake{4}},
+		&MenuActionItemInteraction{CustomID: "item"},
 	}
 
 	for _, want := range tests {
