@@ -38,6 +38,11 @@ const (
 	RadioGroupComponentType
 	CheckboxGroupComponentType
 	CheckboxComponentType
+	CollapsibleComponentType
+	OverflowMenuComponentType
+	MenuActionItemComponentType
+	_
+	ColorPickerComponentType
 )
 
 // String formats Type's name as a string.
@@ -83,6 +88,14 @@ func (t ComponentType) String() string {
 		return "CheckboxGroup"
 	case CheckboxComponentType:
 		return "Checkbox"
+	case CollapsibleComponentType:
+		return "Collapsible"
+	case OverflowMenuComponentType:
+		return "OverflowMenu"
+	case MenuActionItemComponentType:
+		return "MenuActionItem"
+	case ColorPickerComponentType:
+		return "ColorPicker"
 	default:
 		return fmt.Sprintf("ComponentType(%d)", int(t))
 	}
@@ -305,6 +318,10 @@ func (c *TopLevelComponents) UnmarshalJSON(b []byte) error {
 //   - *RadioGroupComponent
 //   - *CheckboxGroupComponent
 //   - *CheckboxComponent
+//   - *CollapsibleComponent
+//   - *OverflowMenuComponent
+//   - *MenuActionItemComponent
+//   - *ColorPickerComponent
 type Component interface {
 	// Type returns the type of the underlying component.
 	Type() ComponentType
@@ -324,6 +341,7 @@ type Component interface {
 //   - *RoleSelectComponent
 //   - *MentionableSelectComponent
 //   - *ChannelSelectComponent
+//   - *OverflowMenuComponent
 type InteractiveComponent interface {
 	Component
 	// ID returns the ID of the underlying component.
@@ -393,6 +411,14 @@ func ParseComponent(b []byte) (Component, error) {
 		c = &CheckboxGroupComponent{}
 	case CheckboxComponentType:
 		c = &CheckboxComponent{}
+	case CollapsibleComponentType:
+		c = &CollapsibleComponent{}
+	case OverflowMenuComponentType:
+		c = &OverflowMenuComponent{}
+	case MenuActionItemComponentType:
+		c = &MenuActionItemComponent{}
+	case ColorPickerComponentType:
+		c = &ColorPickerComponent{}
 	default:
 		c = &UnknownComponent{typ: t.Type}
 	}
@@ -1264,7 +1290,21 @@ type ThumbnailComponent struct {
 	Description string `json:"description,omitempty"`
 	// Whether the thumbnail should be a spoiler (or blurred out). Defaults to `false`
 	Spoiler bool `json:"spoiler,omitempty"`
+	// Size of the thumbnail. Defaults to ThumbnailSizeLargeResponsive.
+	Size ThumbnailSize `json:"size,omitempty"`
 }
+
+// ThumbnailSize is the size of a ThumbnailComponent. The responsive sizes
+// switch to a smaller size when the message has less room.
+type ThumbnailSize int
+
+const (
+	ThumbnailSizeLargeResponsive ThumbnailSize = iota
+	ThumbnailSizeLarge
+	ThumbnailSizeMediumResponsive
+	ThumbnailSizeMedium
+	ThumbnailSizeSmall
+)
 
 // Type implements the Component interface.
 func (s *ThumbnailComponent) Type() ComponentType {
@@ -1709,6 +1749,229 @@ func (s *CheckboxComponent) MarshalJSON() ([]byte, error) {
 
 	msg := Msg{
 		Type: CheckboxComponentType,
+		sel:  (*sel)(s),
+	}
+
+	return json.Marshal(msg)
+}
+
+// CollapsibleComponent lets users expand or collapse groups of components. It
+// can be placed at the top level of a message or inside a container, and
+// requires the components v2 flag.
+type CollapsibleComponent struct {
+	// One to ten items.
+	Items []CollapsibleItem `json:"items"`
+}
+
+// CollapsibleItem is one expandable group of a CollapsibleComponent.
+type CollapsibleItem struct {
+	// The label of the item; max 100 characters
+	Label string `json:"label"`
+	// An optional description of the item; max 100 characters
+	Description string `json:"description,omitempty"`
+	// Whether the item is expanded by default. Defaults to `false`
+	Expanded bool `json:"expanded,omitempty"`
+	// The components shown when the item is expanded
+	Components []Component `json:"components"`
+}
+
+// Type implements the Component interface.
+func (s *CollapsibleComponent) Type() ComponentType {
+	return CollapsibleComponentType
+}
+
+func (s *CollapsibleComponent) _cmp() {}
+func (s *CollapsibleComponent) _tlc() {}
+
+// MarshalJSON marshals the collapsible in the format Discord expects.
+func (s *CollapsibleComponent) MarshalJSON() ([]byte, error) {
+	type sel CollapsibleComponent
+
+	type Msg struct {
+		Type ComponentType `json:"type"`
+		*sel
+	}
+
+	msg := Msg{
+		Type: CollapsibleComponentType,
+		sel:  (*sel)(s),
+	}
+
+	return json.Marshal(msg)
+}
+
+// UnmarshalJSON unmarshals the item and parses the nested component unions.
+func (i *CollapsibleItem) UnmarshalJSON(b []byte) error {
+	var item struct {
+		Label       string     `json:"label"`
+		Description string     `json:"description,omitempty"`
+		Expanded    bool       `json:"expanded,omitempty"`
+		Components  []json.Raw `json:"components"`
+	}
+
+	if err := json.Unmarshal(b, &item); err != nil {
+		return err
+	}
+
+	i.Label = item.Label
+	i.Description = item.Description
+	i.Expanded = item.Expanded
+
+	i.Components = make([]Component, len(item.Components))
+	for j, raw := range item.Components {
+		component, err := ParseComponent(raw)
+		if err != nil {
+			return fmt.Errorf("failed to parse collapsible item component %d: %w", j, err)
+		}
+		i.Components[j] = component
+	}
+
+	return nil
+}
+
+// OverflowMenuComponent shows a menu of grouped MenuActionItemComponents when
+// clicked. It can be placed in an action row, next to buttons but not select
+// menus, or as the accessory of a section, and requires the components v2
+// flag.
+type OverflowMenuComponent struct {
+	// The groups of the menu, with at most 8 items across all of them.
+	Groups []OverflowMenuGroup `json:"groups"`
+}
+
+// OverflowMenuGroup is a group of items in an OverflowMenuComponent.
+type OverflowMenuGroup struct {
+	// An optional header shown above the group; max 80 characters
+	Label string `json:"label,omitempty"`
+	// The items of the group
+	Components []MenuActionItemComponent `json:"components"`
+}
+
+// ID implements the InteractiveComponent interface. An overflow menu has no
+// custom ID of its own, only its items do.
+func (s *OverflowMenuComponent) ID() ComponentID { return "" }
+
+// Type implements the Component interface.
+func (s *OverflowMenuComponent) Type() ComponentType {
+	return OverflowMenuComponentType
+}
+
+func (s *OverflowMenuComponent) _cmp() {}
+func (s *OverflowMenuComponent) _icp() {}
+
+// MarshalJSON marshals the overflow menu in the format Discord expects.
+func (s *OverflowMenuComponent) MarshalJSON() ([]byte, error) {
+	type sel OverflowMenuComponent
+
+	type Msg struct {
+		Type ComponentType `json:"type"`
+		*sel
+	}
+
+	msg := Msg{
+		Type: OverflowMenuComponentType,
+		sel:  (*sel)(s),
+	}
+
+	return json.Marshal(msg)
+}
+
+// MenuActionItemStyle is the style of a MenuActionItemComponent.
+type MenuActionItemStyle int
+
+const (
+	// MenuActionItemStyleDefault is a standard action. It needs a custom ID.
+	MenuActionItemStyleDefault MenuActionItemStyle = iota + 1
+	// MenuActionItemStyleDanger is an action with irreversible consequences.
+	// It needs a custom ID.
+	MenuActionItemStyleDanger
+	// MenuActionItemStyleLink opens a URL. It needs a URL.
+	MenuActionItemStyleLink
+)
+
+// MenuActionItemComponent is an item of an OverflowMenuComponent. Clicking it
+// sends a component interaction, unless it's a link.
+type MenuActionItemComponent struct {
+	// Style of the item. Defaults to MenuActionItemStyleDefault.
+	Style MenuActionItemStyle `json:"style,omitempty"`
+	// The text of the item; max 80 characters
+	Label string `json:"label"`
+	// An optional text below the label; max 100 characters
+	Description string `json:"description,omitempty"`
+	// Emoji should have Name, ID and Animated filled.
+	Emoji *ComponentEmoji `json:"emoji,omitempty"`
+	// CustomID attached to the interaction when clicked.
+	CustomID ComponentID `json:"custom_id,omitempty"`
+	// URL that a link item opens; max 512 characters
+	URL URL `json:"url,omitempty"`
+	// Disabled determines whether the item is disabled.
+	Disabled bool `json:"disabled,omitempty"`
+}
+
+// ID implements the InteractiveComponent interface.
+func (s *MenuActionItemComponent) ID() ComponentID { return s.CustomID }
+
+// Type implements the Component interface.
+func (s *MenuActionItemComponent) Type() ComponentType {
+	return MenuActionItemComponentType
+}
+
+func (s *MenuActionItemComponent) _cmp() {}
+func (s *MenuActionItemComponent) _icp() {}
+
+// MarshalJSON marshals the item in the format Discord expects.
+func (s *MenuActionItemComponent) MarshalJSON() ([]byte, error) {
+	type sel MenuActionItemComponent
+
+	type Msg struct {
+		Type ComponentType `json:"type"`
+		*sel
+	}
+
+	msg := Msg{
+		Type: MenuActionItemComponentType,
+		sel:  (*sel)(s),
+	}
+
+	return json.Marshal(msg)
+}
+
+// ColorPickerComponent lets users pick a color in a modal. It must be placed
+// inside a LabelComponent.
+type ColorPickerComponent struct {
+	// ID for the color picker; 1-100 characters
+	CustomID ComponentID `json:"custom_id,omitempty"`
+	// Whether a color must be picked to submit the modal. Discord defaults it
+	// to true, so it's only left out when unset.
+	Required option.Bool `json:"required,omitempty"`
+	// The color picked when the modal opens.
+	Default *Color `json:"default,omitempty"`
+	// The picked color, or nil if none was picked. Only set in the modal
+	// submit interaction.
+	Value *Color `json:"value,omitempty"`
+}
+
+// ID implements the InteractiveComponent interface.
+func (s *ColorPickerComponent) ID() ComponentID { return s.CustomID }
+
+// Type implements the Component interface.
+func (s *ColorPickerComponent) Type() ComponentType {
+	return ColorPickerComponentType
+}
+
+func (s *ColorPickerComponent) _cmp() {}
+func (s *ColorPickerComponent) _tlc() {}
+
+// MarshalJSON marshals the color picker in the format Discord expects.
+func (s *ColorPickerComponent) MarshalJSON() ([]byte, error) {
+	type sel ColorPickerComponent
+
+	type Msg struct {
+		Type ComponentType `json:"type"`
+		*sel
+	}
+
+	msg := Msg{
+		Type: ColorPickerComponentType,
 		sel:  (*sel)(s),
 	}
 

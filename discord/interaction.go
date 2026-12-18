@@ -165,6 +165,7 @@ const (
 //   - *ChannelSelectInteraction (also ComponentInteraction)
 //   - *MentionableSelectInteraction (also ComponentInteraction)
 //   - *ButtonInteraction (also ComponentInteraction)
+//   - *MenuActionItemInteraction (also ComponentInteraction)
 type InteractionData interface {
 	InteractionType() InteractionDataType
 	data()
@@ -294,6 +295,7 @@ func (o AutocompleteOption) FloatValue() (float64, error) {
 //   - *UserSelectInteraction
 //   - *MentionableSelectInteraction
 //   - *ButtonInteraction
+//   - *MenuActionItemInteraction
 type ComponentInteraction interface {
 	InteractionData
 	// ID returns the ID of the component in response. Not all component
@@ -489,6 +491,36 @@ func (b *ButtonInteraction) MarshalJSON() ([]byte, error) {
 }
 func (b *ButtonInteraction) resp() {}
 
+// MenuActionItemInteraction is the response to a click on an item of an
+// overflow menu. It is the custom ID of the item within the component tree.
+type MenuActionItemInteraction struct {
+	CustomID ComponentID `json:"custom_id"`
+}
+
+// ID implements ComponentInteraction.
+func (b *MenuActionItemInteraction) ID() ComponentID { return b.CustomID }
+
+// Type implements ComponentInteraction.
+func (b *MenuActionItemInteraction) Type() ComponentType { return MenuActionItemComponentType }
+
+// InteractionType implements InteractionData.
+func (b *MenuActionItemInteraction) InteractionType() InteractionDataType {
+	return ComponentInteractionType
+}
+
+func (b *MenuActionItemInteraction) data() {}
+func (b *MenuActionItemInteraction) resp() {}
+
+// MarshalJSON implements json.Marshaler. It adds the component_type that
+// ParseComponentInteraction needs to read the interaction back.
+func (b *MenuActionItemInteraction) MarshalJSON() ([]byte, error) {
+	type raw MenuActionItemInteraction
+	return json.Marshal(struct {
+		Type ComponentType `json:"component_type"`
+		*raw
+	}{b.Type(), (*raw)(b)})
+}
+
 // ParseComponentInteraction parses the given bytes as a component response.
 func ParseComponentInteraction(b []byte) (ComponentInteraction, error) {
 	var t struct {
@@ -515,6 +547,8 @@ func ParseComponentInteraction(b []byte) (ComponentInteraction, error) {
 		d = &UserSelectInteraction{CustomID: t.CustomID}
 	case MentionableSelectComponentType:
 		d = &MentionableSelectInteraction{CustomID: t.CustomID}
+	case MenuActionItemComponentType:
+		d = &MenuActionItemInteraction{CustomID: t.CustomID}
 	default:
 		d = &UnknownComponent{
 			Raw: append(json.Raw(nil), b...),
